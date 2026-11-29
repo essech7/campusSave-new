@@ -1,39 +1,80 @@
+
 interface Badge {
-  id: number;
-  titre: string;
-  description: string;
-  icone: string;
-  debloque: boolean;
-  dateObtention?: string;
-  progression?: string;
+  id: number
+  titre: string
+  description: string
+  icone: string
+  debloque: boolean
+  dateObtention?: string
+  progression?: string
 }
 
-export default function EcoBadgesGrid({ badgesData }: { badgesData?: Badge[] }) {
-  const badges = badgesData || [
-    { id: 1, titre: "Premier Pas Vert", description: "A validé son tout premier panier.", icone: "🌱", debloque: true, dateObtention: "12 Oct" },
-    { id: 2, titre: "Héros Zéro Déchet", description: "A sauvé 10 paniers.", icone: "🏅", debloque: true, dateObtention: "02 Nov" },
-    { id: 3, titre: "Gardien du Climat", description: "A évité 10 kg de CO₂.", icone: "🌍", debloque: true, dateObtention: "15 Nov" },
-    { id: 4, titre: "Ambassadeur Campus", description: "A parrainé 3 amis.", icone: "🎓", debloque: false, progression: "2/3" }
-  ];
+interface EcoBadgesGridProps {
+  badgesData?: Badge[]
+}
+
+export default function EcoBadgesGrid({
+  badgesData = [],
+}: EcoBadgesGridProps) {
+  const badges = badgesData
+
+  const unlockedBadges = badges.filter((badge) => badge.debloque)
 
   return (
-    <div className="bg-white rounded-2xl shadow-lg border border-indigo-50 p-6 w-full">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-bold text-gray-800">🎖️ Mes Badges</h3>
-        <span className="text-xs bg-indigo-50 text-indigo-700 font-semibold px-2.5 py-1 rounded-full">{badges.filter(b => b.debloque).length} / {badges.length} Débloqués</span>
+    <div className="bg-white rounded-2xl shadow-lg border border-green-100 p-6 w-full">
+      <div className="flex items-center justify-between mb-5">
+        <div>
+          <h3 className="text-lg font-extrabold text-gray-900">
+            Mes badges écologiques
+          </h3>
+          <p className="text-sm text-gray-500 mt-1">
+            Mes récompenses obtenues
+          </p>
+        </div>
+
+        <span className="bg-green-50 text-green-700 text-xs font-bold px-3 py-1 rounded-full">
+          {unlockedBadges.length} débloqué
+          {unlockedBadges.length !== 1 ? 's' : ''}
+        </span>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {badges.map((badge) => (
-          <div key={badge.id} className={`p-4 rounded-xl border flex items-start space-x-3 ${badge.debloque ? 'bg-green-50/50 border-green-200' : 'bg-gray-50/70 border-gray-200 opacity-60 grayscale'}`}>
-            <div className="text-3xl p-2 bg-white rounded-xl shadow-sm border border-gray-100">{badge.icone}</div>
-            <div className="flex-1">
-              <h4 className="font-bold text-gray-800 text-sm truncate">{badge.titre}</h4>
-              <p className="text-xs text-gray-600 mt-1 line-clamp-2">{badge.description}</p>
-              {badge.debloque && <span className="text-[10px] text-green-700 font-bold bg-green-100 px-1.5 py-0.5 rounded mt-2 inline-block">✓ Obtenu le {badge.dateObtention}</span>}
+
+      {unlockedBadges.length === 0 ? (
+        <div className="rounded-xl bg-gray-50 border border-gray-100 p-6 text-center">
+          <div className="text-4xl mb-3">🏅</div>
+          <p className="font-semibold text-gray-800">
+            Aucun badge débloqué pour le moment
+          </p>
+          <p className="text-sm text-gray-500 mt-2">
+            Continuez à récupérer des paniers pour commencer à
+            construire votre collection de badges.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {unlockedBadges.map((badge) => (
+            <div
+              key={badge.id}
+              className="flex items-center gap-3 rounded-xl border border-green-100 bg-green-50/50 p-4"
+            >
+              <span className="text-3xl">{badge.icone}</span>
+
+              <div className="min-w-0">
+                <p className="font-bold text-gray-800">
+                  {badge.titre}
+                </p>
+                <p className="text-xs text-gray-500 mt-1">
+                  {badge.description}
+                </p>
+                {badge.dateObtention && (
+                  <p className="text-xs text-green-700 mt-1">
+                    Obtenu le {badge.dateObtention}
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
-  );
+  )
 }

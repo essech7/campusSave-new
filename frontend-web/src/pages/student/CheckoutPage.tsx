@@ -1,72 +1,176 @@
+
 import { useState } from 'react';
 import { useCart } from '@/context/CartContext';
 import { Button } from '@/components/Button';
-import { CheckCircle2, CreditCard } from 'lucide-react';
+import { CreditCard, AlertCircle, ShoppingCart } from 'lucide-react';
 import type { StudentPageId } from '@/config/studentPages';
+import { createOrder } from '@/services/orderService';
+import { paymentService } from '@/services/paymentService';
+
 interface CheckoutPageProps {
   onNavigate: (page: StudentPageId) => void;
 }
 
 const CheckoutPage = ({ onNavigate }: CheckoutPageProps) => {
-  const { getCartTotal, clearCart } = useCart();
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [isSuccess, setIsSuccess] = useState<boolean>(false);
+  const { cartItems, getCartTotal } = useCart();
 
-  const handlePayment = () => {
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Conserve l'identifiant si la commande est créée mais
+  // que l'initialisation du paiement échoue.
+  const [createdOrderId, setCreatedOrderId] = useState<string | null>(null);
+
+  const total = getCartTotal();
+  const isCartEmpty = cartItems.length === 0;
+
+  const handlePayment = async () => {
+    if (isProcessing) return;
+
+    if (isCartEmpty) {
+      setError('Votre panier est vide. Ajoutez des offres avant de continuer.');
+      return;
+    }
+
     setIsProcessing(true);
-    setTimeout(() => {
+    setError(null);
+
+    try {
+      let orderId = createdOrderId;
+
+      // Étape 1 : créer la commande sur Firebase.
+      // Si elle existe déjà, on réutilise son identifiant
+      // pour éviter de créer une deuxième commande lors d'une nouvelle tentative.
+      if (!orderId) {
+        const order = await createOrder(
+          cartItems.map(item => ({
+            offreId: item.id,
+            quantite: item.quantity,
+          }))
+        );
+
+        orderId = order.commandeId;
+        setCreatedOrderId(orderId);
+      }
+
+      // Étape 2 : demander le lien de paiement Konnect.
+      const { paymentUrl } = await paymentService.startPayment(
+        orderId,
+        'konnect'
+      );
+
+      // Étape 3 : rediriger vers la page de paiement.
+      // Le paiement ne doit pas être considéré comme confirmé ici.
+      window.location.assign(paymentUrl);
+    } catch (err) {
+      console.error('Erreur lors du paiement :', err);
+
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Une erreur inattendue est survenue.';
+
+      setError(
+        `Impossible de lancer le paiement : ${message}`
+      );
+    } finally {
       setIsProcessing(false);
-      setIsSuccess(true);
-      clearCart();
-    }, 2000);
+    }
   };
 
-   if (isSuccess) {
-    return (
-      <div className="max-w-lg mx-auto text-center py-20 bg-white rounded-3xl border border-[#E9C98B] shadow-sm mt-10 px-6">
-        <CheckCircle2 className="w-20 h-20 text-[#4C6749] mx-auto mb-6" />
-        <h1 className="text-3xl font-extrabold text-stone-800 mb-4">Commande Confirmée !</h1>
-        <p className="text-stone-600 mb-8">Merci pour votre achat. Votre commande est prête.</p>
-        {/* AJOUT DE LA DIV FLEX POUR CENTRER */}
-        <div className="flex justify-center w-full">
-          <Button variant="secondary" onClick={() => onNavigate('orders')}>
-            Voir mes commandes
-          </Button>
-        </div>
-      </div>
-    );
-  }
   return (
     <div className="max-w-2xl mx-auto">
-      <h1 className="text-3xl font-extrabold text-stone-800 mb-8 text-center">Paiement</h1>
-      
+      <h1 className="text-3xl font-extrabold text-stone-800 mb-8 text-center">
+        Paiement
+      </h1>
+
       <div className="bg-white p-8 rounded-3xl border border-[#E9C98B] shadow-sm">
         <div className="flex items-center justify-between border-b border-stone-100 pb-6 mb-6">
           <div>
-            <p className="text-sm text-stone-500">Total à payer</p>
-            <p className="text-3xl font-extrabold text-[#A84F32]">{getCartTotal().toFixed(3)} DT</p>
+            <p className="text-sm text-stone-500">
+              Total à payer
+            </p>
+
+            <p className="text-3xl font-extrabold text-[#A84F32]">
+              {total.toFixed(3)} DT
+            </p>
           </div>
+
           <CreditCard className="w-10 h-10 text-stone-300" />
         </div>
 
-        <div className="space-y-4 mb-8">
-          <div className="p-4 border border-stone-200 rounded-xl flex items-center justify-between cursor-pointer hover:border-[#D98245] transition-colors">
-            <span className="font-bold text-stone-700">Carte Bancaire (Konnect)</span>
-            <div className="w-4 h-4 rounded-full border-2 border-[#D98245] bg-[#D98245]"></div>
-          </div>
-          <div className="p-4 border border-stone-200 rounded-xl flex items-center justify-between opacity-50 cursor-not-allowed">
-            <span className="font-bold text-stone-700">Paiement à la livraison</span>
-            <div className="w-4 h-4 rounded-full border-2 border-stone-300"></div>
-          </div>
-        </div>
+        {isCartEmpty ? (
+          <div className="text-center py-6">
+            <ShoppingCart className="w-12 h-12 text-stone-300 mx-auto mb-3" />
 
-        <Button 
-          onClick={handlePayment} 
-          disabled={isProcessing}
-          className={`w-full py-4 text-lg ${isProcessing ? 'bg-stone-400' : ''}`}
-        >
-          {isProcessing ? 'Traitement en cours...' : 'Payer maintenant'}
-        </Button>
+            <p className="text-stone-600 mb-5">
+              Votre panier est vide.
+            </p>
+
+            <Button
+              variant="secondary"
+              onClick={() => onNavigate('cart')}
+            >
+              Retour au panier
+            </Button>
+          </div>
+        ) : (
+          <>
+            <div className="space-y-4 mb-8">
+              <div className="p-4 border border-[#D98245] rounded-xl flex items-center justify-between">
+                <div>
+                  <span className="font-bold text-stone-700">
+                    Carte bancaire (Konnect)
+                  </span>
+
+                  <p className="text-xs text-stone-500 mt-1">
+                    Paiement sécurisé en ligne
+                  </p>
+                </div>
+
+                <div className="w-4 h-4 rounded-full border-2 border-[#D98245] bg-[#D98245]" />
+              </div>
+
+              <div className="p-4 border border-stone-200 rounded-xl flex items-center justify-between opacity-50">
+                <span className="font-bold text-stone-500">
+                  Paiement à la livraison
+                </span>
+
+                <div className="w-4 h-4 rounded-full border-2 border-stone-300" />
+              </div>
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 flex items-start gap-3"
+              >
+                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+
+                <p className="text-sm">
+                  {error}
+                </p>
+              </div>
+            )}
+
+            <Button
+              onClick={handlePayment}
+              disabled={isProcessing || total <= 0}
+              className={`w-full py-4 text-lg ${
+                isProcessing ? 'bg-stone-400' : ''
+              }`}
+            >
+              {isProcessing
+                ? 'Traitement en cours...'
+                : 'Payer maintenant'}
+            </Button>
+
+            <p className="text-xs text-center text-stone-400 mt-4">
+              Votre commande sera considérée comme payée uniquement
+              après confirmation du paiement par notre serveur.
+            </p>
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,15 +1,45 @@
-import { ServiceUnavailableError } from '@/services/errors'
+
+import { httpsCallable } from 'firebase/functions'
+import { functions } from '@/config/firebase'
 
 export interface PaymentService {
-  /** Creates a payment request on the backend and returns the provider's hosted payment URL. */
-  startPayment(orderId: string, method: string): Promise<{ paymentUrl: string }>
+  startPayment(
+    orderId: string,
+    method: string,
+  ): Promise<{ paymentUrl: string }>
 }
 
-/**
- * Step 5 implements this against the Konnect API (card / e-Dinar, sandbox first).
- * Payment is only ever confirmed by the provider's webhook, never by the browser.
- */
+interface InitierPaiementRequest {
+  commandeId: string
+}
+
+interface InitierPaiementResponse {
+  payUrl: string
+}
+
+const initierPaiementCallable = httpsCallable<
+  InitierPaiementRequest,
+  InitierPaiementResponse
+>(functions, 'initierPaiement')
+
 export const paymentService: PaymentService = {
-  startPayment: () =>
-    Promise.reject(new ServiceUnavailableError('Le paiement en ligne n’est pas encore activé sur la plateforme.')),
+  async startPayment(orderId: string, _method: string) {
+    if (!orderId.trim()) {
+      throw new Error('Identifiant de commande invalide.')
+    }
+
+    const result = await initierPaiementCallable({
+      commandeId: orderId,
+    })
+
+    const payUrl = result.data?.payUrl
+
+    if (typeof payUrl !== 'string' || !payUrl.trim()) {
+      throw new Error(
+        'Le serveur n’a pas retourné de lien de paiement valide.',
+      )
+    }
+
+    return { paymentUrl: payUrl }
+  },
 }

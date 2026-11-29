@@ -1,7 +1,6 @@
+
 /**
- * UI view-model types of the student space, derived from the existing interface data model.
- * They mirror what the original screens consume 1:1. Step 3 introduces the canonical domain schema
- * (centralized collection/field/status names) and mappers to/from these shapes.
+ * UI view-model types of the student space.
  */
 
 export interface StudentProfile {
@@ -50,11 +49,29 @@ export interface StudentOffer {
   weightKg: number;
 }
 
-export interface StudentOrder {
-  id: string;
+/** Un article contenu dans une commande étudiant. */
+export interface StudentOrderItem {
   offerId: string;
   productTitle: string;
   productImage: string;
+  quantity: number;
+  initialUnitPrice: number;
+  unitPrice: number;
+  pickupHours: string;
+  weightKg: number;
+}
+
+export interface StudentOrder {
+  id: string;
+
+  // Article principal conservé pour la compatibilité avec les anciennes pages.
+  offerId: string;
+  productTitle: string;
+  productImage: string;
+
+  // Tous les articles de la commande.
+  items?: StudentOrderItem[];
+
   restaurantId: string;
   restaurantName: string;
   restaurantAddress: string;

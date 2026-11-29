@@ -1,3 +1,4 @@
+
 import { useState } from 'react';
 import {
   ChevronRight,
@@ -19,9 +20,11 @@ import EcoPointsCard from '@/components/p5/EcoPointsCard';
 import EcoImpactDashboard from '@/components/p5/EcoImpactDashboard';
 import EcoBadgesGrid from '@/components/p5/EcoBadgesGrid';
 import SurpriseBasketCard from '@/components/p5/SurpriseBasketCard';
+
 // ============================================================================
 // PAGE 03 – ACCUEIL / TABLEAU DE BORD ÉTUDIANT
 // ============================================================================
+
 interface StudentHomePageProps {
   student: StudentProfile;
   offers: StudentOffer[];
@@ -344,9 +347,9 @@ export function StudentHomePage({ student, offers, restaurants, orders, onNaviga
           Mes Avantages Éco-responsables 🌱
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-          <EcoPointsCard />
+          <EcoPointsCard solde={student.ecoPoints} />
           <EcoImpactDashboard />
-          <EcoBadgesGrid />
+          <EcoBadgesGrid badgesData={[]} />
           <SurpriseBasketCard
             basket={{
               titre: "Panier Surprise - Boulangerie",
