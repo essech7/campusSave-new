@@ -1,48 +1,224 @@
-import { useState } from 'react';
 
-export function AssociationRegisterPage({ onGoLogin }: { onGoLogin: () => void }) {
-  const [formData, setFormData] = useState({ clubName: '', university: '', email: '', password: '' });
+import { useState, type FormEvent } from 'react'
+import { registerAssociation } from '@/services/registrationService'
+import type { AssociationRegistrationForm } from '@/types/association'
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    // Logique d'inscription (mock)
-    alert("Inscription de l'association réussie ! (Simulation)");
-    onGoLogin();
-  };
+interface AssociationRegisterPageProps {
+  onGoLogin: () => void
+}
+
+const initialForm: AssociationRegistrationForm = {
+  clubName: '',
+  responsibleFullName: '',
+  university: '',
+  email: '',
+  phone: '',
+  password: '',
+  confirmPassword: '',
+}
+
+export function AssociationRegisterPage({
+  onGoLogin,
+}: AssociationRegisterPageProps) {
+  const [formData, setFormData] =
+    useState<AssociationRegistrationForm>(initialForm)
+
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  const updateField = (
+    field: keyof AssociationRegistrationForm,
+    value: string
+  ) => {
+    setFormData((previous) => ({
+      ...previous,
+      [field]: value,
+    }))
+  }
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    setError('')
+
+    if (formData.password.length < 6) {
+      setError('Le mot de passe doit contenir au moins 6 caractères.')
+      return
+    }
+
+    if (formData.password !== formData.confirmPassword) {
+      setError('Les deux mots de passe ne correspondent pas.')
+      return
+    }
+
+    setLoading(true)
+
+    try {
+      await registerAssociation(formData)
+      setFormData(initialForm)
+      onGoLogin()
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "L'inscription a échoué. Veuillez réessayer."
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
 
   return (
     <div className="space-y-6">
       <div>
-        <span className="inline-block px-3 py-1 rounded-full bg-[#4C6749]/10 text-[#4C6749] text-xs font-bold mb-3">Nouveau compte club</span>
-        <h2 className="text-2xl font-extrabold text-stone-900">Inscription Association</h2>
-        <p className="text-sm text-stone-500 mt-1">Rejoignez CampusSave pour équiper votre club.</p>
+        <span className="mb-3 inline-block rounded-full bg-[#4C6749]/10 px-3 py-1 text-xs font-bold text-[#4C6749]">
+          Nouveau compte club
+        </span>
+
+        <h2 className="text-2xl font-extrabold text-stone-900">
+          Inscription Association
+        </h2>
+
+        <p className="mt-1 text-sm text-stone-500">
+          Rejoignez CampusSave pour équiper votre club.
+        </p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm font-bold text-stone-700 mb-1">Nom du Club / Association</label>
-          <input required type="text" placeholder="Ex: Club Informatique ESSECT" value={formData.clubName} onChange={e => setFormData({...formData, clubName: e.target.value})} className="w-full px-3 py-2.5 border border-stone-300 rounded-xl outline-none focus:border-[#A84F32]" />
+          <label className="mb-1 block text-sm font-bold text-stone-700">
+            Nom du Club / Association
+          </label>
+          <input
+            required
+            type="text"
+            minLength={2}
+            maxLength={100}
+            value={formData.clubName}
+            onChange={(e) => updateField('clubName', e.target.value)}
+            placeholder="Ex : Club Informatique ESSECT"
+            className="w-full rounded-xl border border-stone-300 px-3 py-2.5 outline-none focus:border-[#A84F32]"
+          />
         </div>
+
         <div>
-          <label className="block text-sm font-bold text-stone-700 mb-1">Université / Établissement</label>
-          <input required type="text" placeholder="Ex: ESSECT" value={formData.university} onChange={e => setFormData({...formData, university: e.target.value})} className="w-full px-3 py-2.5 border border-stone-300 rounded-xl outline-none focus:border-[#A84F32]" />
+          <label className="mb-1 block text-sm font-bold text-stone-700">
+            Nom et prénom du responsable
+          </label>
+          <input
+            required
+            type="text"
+            minLength={2}
+            maxLength={80}
+            value={formData.responsibleFullName}
+            onChange={(e) =>
+              updateField('responsibleFullName', e.target.value)
+            }
+            placeholder="Nom complet du responsable"
+            className="w-full rounded-xl border border-stone-300 px-3 py-2.5 outline-none focus:border-[#A84F32]"
+          />
         </div>
+
         <div>
-          <label className="block text-sm font-bold text-stone-700 mb-1">Adresse Email</label>
-          <input required type="email" placeholder="contact@club.com" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="w-full px-3 py-2.5 border border-stone-300 rounded-xl outline-none focus:border-[#A84F32]" />
+          <label className="mb-1 block text-sm font-bold text-stone-700">
+            Université / Établissement
+          </label>
+          <input
+            required
+            type="text"
+            minLength={2}
+            maxLength={100}
+            value={formData.university}
+            onChange={(e) => updateField('university', e.target.value)}
+            placeholder="Ex : ESSECT"
+            className="w-full rounded-xl border border-stone-300 px-3 py-2.5 outline-none focus:border-[#A84F32]"
+          />
         </div>
+
         <div>
-          <label className="block text-sm font-bold text-stone-700 mb-1">Mot de passe</label>
-          <input required type="password" placeholder="••••••••" value={formData.password} onChange={e => setFormData({...formData, password: e.target.value})} className="w-full px-3 py-2.5 border border-stone-300 rounded-xl outline-none focus:border-[#A84F32]" />
+          <label className="mb-1 block text-sm font-bold text-stone-700">
+            Adresse Email
+          </label>
+          <input
+            required
+            type="email"
+            autoComplete="email"
+            value={formData.email}
+            onChange={(e) => updateField('email', e.target.value)}
+            placeholder="contact@club.com"
+            className="w-full rounded-xl border border-stone-300 px-3 py-2.5 outline-none focus:border-[#A84F32]"
+          />
         </div>
-        <button type="submit" className="w-full py-3 rounded-xl bg-[#A84F32] hover:bg-[#8E4128] text-white font-bold transition-colors">
-          Créer mon compte association
+
+        <div>
+          <label className="mb-1 block text-sm font-bold text-stone-700">
+            Téléphone (facultatif)
+          </label>
+          <input
+            type="tel"
+            value={formData.phone}
+            onChange={(e) => updateField('phone', e.target.value)}
+            placeholder="+216 ..."
+            className="w-full rounded-xl border border-stone-300 px-3 py-2.5 outline-none focus:border-[#A84F32]"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1 block text-sm font-bold text-stone-700">
+            Mot de passe
+          </label>
+          <input
+            required
+            type="password"
+            minLength={6}
+            autoComplete="new-password"
+            value={formData.password}
+            onChange={(e) => updateField('password', e.target.value)}
+            placeholder="Au moins 6 caractères"
+            className="w-full rounded-xl border border-stone-300 px-3 py-2.5 outline-none focus:border-[#A84F32]"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1 block text-sm font-bold text-stone-700">
+            Confirmer le mot de passe
+          </label>
+          <input
+            required
+            type="password"
+            minLength={6}
+            autoComplete="new-password"
+            value={formData.confirmPassword}
+            onChange={(e) => updateField('confirmPassword', e.target.value)}
+            placeholder="Retapez votre mot de passe"
+            className="w-full rounded-xl border border-stone-300 px-3 py-2.5 outline-none focus:border-[#A84F32]"
+          />
+        </div>
+
+        {error && (
+          <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
+            {error}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="w-full rounded-xl bg-[#A84F32] py-3 font-bold text-white transition-colors hover:bg-[#8E4128] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? 'Création du compte...' : 'Créer mon compte association'}
         </button>
       </form>
 
       <p className="text-center text-sm text-stone-600">
-        Déjà un compte ? <button onClick={onGoLogin} className="font-bold text-[#A84F32] hover:underline">Se connecter</button>
+        Déjà un compte ?{' '}
+        <button
+          type="button"
+          onClick={onGoLogin}
+          className="font-bold text-[#A84F32] hover:underline"
+        >
+          Se connecter
+        </button>
       </p>
     </div>
-  );
+  )
 }

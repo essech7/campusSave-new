@@ -1,32 +1,32 @@
-```typescript
-import { createUserWithEmailAndPassword, signOut } from 'firebase/auth';
-import { httpsCallable } from 'firebase/functions';
-import { auth, functions } from '@/config/firebase';
 
-import type { StudentRegistrationForm } from '@/types/student';
-import type { MerchantRegistrationForm } from '@/types/merchant';
-import type { AssociationRegistrationForm } from '@/types/association';
+import { createUserWithEmailAndPassword, signOut } from 'firebase/auth'
+import { httpsCallable } from 'firebase/functions'
+
+import { auth, functions } from '@/config/firebase'
+
+import type { StudentRegistrationForm } from '@/types/student'
+import type { MerchantRegistrationForm } from '@/types/merchant'
+import type { AssociationRegistrationForm } from '@/types/association'
 
 const completeRegistration = httpsCallable(
   functions,
   'completeRegistration'
-);
+)
 
 export async function registerStudent(form: StudentRegistrationForm) {
   const credential = await createUserWithEmailAndPassword(
     auth,
     form.email.trim(),
     form.password
-  );
+  )
 
   await completeRegistration({
     role: 'etudiant',
     nom: form.fullName.trim(),
     telephone: form.phone.trim(),
-  });
+  })
 
-  // Actualise le token pour récupérer le rôle attribué par le backend.
-  await credential.user.getIdToken(true);
+  await credential.user.getIdToken(true)
 }
 
 export async function registerMerchant(form: MerchantRegistrationForm) {
@@ -34,7 +34,7 @@ export async function registerMerchant(form: MerchantRegistrationForm) {
     auth,
     form.email.trim(),
     form.password
-  );
+  )
 
   await completeRegistration({
     role: 'commercant',
@@ -43,10 +43,10 @@ export async function registerMerchant(form: MerchantRegistrationForm) {
     nomCommerce: form.establishmentName.trim(),
     adresse: form.address.trim(),
     specialite: form.establishmentType.trim(),
-  });
+  })
 
-  // Le compte reste en attente de validation : on ferme la session.
-  await signOut(auth);
+  // Le compte commerçant reste en attente de validation.
+  await signOut(auth)
 }
 
 export async function registerAssociation(
@@ -56,7 +56,7 @@ export async function registerAssociation(
     auth,
     form.email.trim(),
     form.password
-  );
+  )
 
   await completeRegistration({
     role: 'association',
@@ -66,9 +66,10 @@ export async function registerAssociation(
     ...(form.phone.trim()
       ? { telephone: form.phone.trim() }
       : {}),
-  });
+  })
 
-  // Actualise le token pour récupérer le rôle attribué par le backend.
-  await credential.user.getIdToken(true);
+  // Le compte est créé. On ferme la session pour permettre
+  // à l'utilisateur de se connecter depuis la page Association.
+  await credential.user.getIdToken(true)
+  await signOut(auth)
 }
-```
