@@ -12,6 +12,10 @@ import {
   getFunctions,
   connectFunctionsEmulator,
 } from 'firebase/functions'
+import {
+  getStorage,
+  connectStorageEmulator,
+} from 'firebase/storage'
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -27,6 +31,7 @@ const app = initializeApp(firebaseConfig)
 export const auth = getAuth(app)
 export const db = getFirestore(app)
 export const functions = getFunctions(app, 'europe-west1')
+export const storage = getStorage(app)
 
 // Connexion aux émulateurs uniquement en développement
 // et si VITE_USE_FIREBASE_EMULATORS=true
@@ -41,6 +46,8 @@ if (
   connectFirestoreEmulator(db, '127.0.0.1', 8085)
 
   connectFunctionsEmulator(functions, '127.0.0.1', 5001)
+
+  connectStorageEmulator(storage, '127.0.0.1', 9199)
 
   console.info('Firebase connecté aux émulateurs locaux.')
 }

@@ -14,14 +14,24 @@ const run = Date.now();
 const PWD = "Test12345!";
 
 async function post(url, body, token) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(body),
-  });
-  return res.json();
-}
-const call = async (name, token, data) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}const call = async (name, token, data) => {
   const r = await post(`${FN}/${name}`, { data }, token);
   return { result: r.result, erreur: r.error?.status, brut: JSON.stringify(r) };
 };
@@ -42,10 +52,13 @@ function check(nom, ok, detail = "") {
 }
 const stock = async (id) => (await db.doc(`offres/${id}`).get()).data()?.quantiteDisponible;
 const commerce = (nom) => ({
-  role: "commercant", nom, telephone: "20111222", nomCommerce: `Commerce ${nom}`,
-  adresse: "12 rue du Lac, Tunis", specialite: "Boulangerie",
-});
-const OFFRE = { titre: "Panier surprise", description: "Invendus du jour", prixInitial: 10,
+  role: "commercant",
+  nom: `Commercant ${nom}`,
+  telephone: "20111222",
+  nomCommerce: `Commerce ${nom}`,
+  adresse: "12 rue du Lac, Tunis",
+  specialite: "Boulangerie",
+});const OFFRE = { titre: "Panier surprise", description: "Invendus du jour", prixInitial: 10,
   prixReduit: 3.5, quantiteDisponible: 5, estSurpriseBasket: true, horaireRecuperation: "18h-19h" };
 
 (async () => {

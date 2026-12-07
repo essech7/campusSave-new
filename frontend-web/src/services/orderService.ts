@@ -2,6 +2,10 @@
 import { httpsCallable } from 'firebase/functions'
 import { functions } from '@/config/firebase'
 
+// ------------------------------------------------------
+// TYPES : CRÉATION DE COMMANDE
+// ------------------------------------------------------
+
 export interface CreateOrderLine {
   offreId: string
   quantite: number
@@ -12,6 +16,10 @@ export interface CreateOrderResponse {
   total: number
 }
 
+// ------------------------------------------------------
+// TYPES : LIGNES DE COMMANDE
+// ------------------------------------------------------
+
 export interface BackendOrderLine {
   offreId: string
   quantiteDemandee: number
@@ -21,6 +29,10 @@ export interface BackendOrderLine {
   prixInitial?: number
   horaireRecuperation?: string
 }
+
+// ------------------------------------------------------
+// TYPES : COMMANDES ÉTUDIANT
+// ------------------------------------------------------
 
 export interface BackendStudentOrder {
   id: string
@@ -40,6 +52,40 @@ export interface ListMyOrdersResponse {
   commandes: BackendStudentOrder[]
 }
 
+// ------------------------------------------------------
+// TYPES : COMMANDES COMMERÇANT
+// ------------------------------------------------------
+
+export interface BackendMerchantOrder {
+  id: string
+  etudiantId: string
+  commercantId: string
+  statut: string
+  total: number
+  lignes: BackendOrderLine[]
+  dateCommande: string | null
+  dateExpirationReservation?: string | null
+
+  studentName: string
+  studentEmail: string
+  studentPhone: string
+
+  statutPaiement: string | null
+  modePaiement: string
+  datePaiement: string | null
+
+  qrToken: string | null
+  nombreArticles: number
+}
+
+export interface ListMerchantOrdersResponse {
+  commandes: BackendMerchantOrder[]
+}
+
+// ------------------------------------------------------
+// CALLABLES FIREBASE
+// ------------------------------------------------------
+
 const createOrderCallable = httpsCallable<
   { lignes: CreateOrderLine[] },
   CreateOrderResponse
@@ -49,6 +95,15 @@ const listMyOrdersCallable = httpsCallable<
   { limite?: number },
   ListMyOrdersResponse
 >(functions, 'listerMesCommandes')
+
+const listMerchantOrdersCallable = httpsCallable<
+  { limite?: number },
+  ListMerchantOrdersResponse
+>(functions, 'listerCommandesCommercant')
+
+// ------------------------------------------------------
+// CRÉER UNE COMMANDE
+// ------------------------------------------------------
 
 export async function createOrder(
   lignes: CreateOrderLine[],
@@ -74,6 +129,10 @@ export async function createOrder(
   return data
 }
 
+// ------------------------------------------------------
+// HISTORIQUE DES COMMANDES ÉTUDIANT
+// ------------------------------------------------------
+
 export async function listMyOrders(
   limite = 100,
 ): Promise<BackendStudentOrder[]> {
@@ -87,4 +146,56 @@ export async function listMyOrders(
   }
 
   return data.commandes
+}
+
+// ------------------------------------------------------
+// COMMANDES DU COMMERÇANT CONNECTÉ
+// ------------------------------------------------------
+
+export async function listMerchantOrders(
+  limite = 100,
+): Promise<BackendMerchantOrder[]> {
+  const result = await listMerchantOrdersCallable({ limite })
+  const data = result.data
+
+  if (!data || !Array.isArray(data.commandes)) {
+    throw new Error(
+      'Réponse invalide du serveur lors du chargement des commandes commerçant.',
+    )
+  }
+
+  return data.commandes
+}
+
+// ------------------------------------------------------
+// VALIDATION DU RETRAIT PAR QR CODE
+// ------------------------------------------------------
+
+export interface ValidatePickupResponse {
+  ok: boolean
+}
+
+const validatePickupCallable = httpsCallable<
+  { codeUnique: string },
+  ValidatePickupResponse
+>(functions, 'validerRetrait')
+
+export async function validatePickup(
+  codeUnique: string,
+): Promise<ValidatePickupResponse> {
+  const code = codeUnique.trim()
+
+  if (!code) {
+    throw new Error('Le code QR est vide.')
+  }
+
+  const result = await validatePickupCallable({
+    codeUnique: code,
+  })
+
+  if (!result.data || result.data.ok !== true) {
+    throw new Error('La validation du retrait a échoué.')
+  }
+
+  return result.data
 }

@@ -54,17 +54,33 @@ export interface MerchantOffer {
   createdAt: string;
 }
 
+/** Un article appartenant à une commande commerçant. */
+export interface MerchantOrderItem {
+  offerId: string;
+  productName: string;
+  productPhoto: string;
+  unitPrice: number;
+  quantity: number;
+  pickupTime: string;
+}
+
 export interface MerchantOrder {
   id: string;
   qrToken: string;
   studentName: string;
   studentEmail: string;
   studentPhone: string;
+
+  /** Champs conservés pour la compatibilité avec les composants existants. */
   offerId: string;
   productName: string;
   productPhoto: string;
   unitPrice: number;
   quantity: number;
+
+  /** Liste complète des articles de la commande. */
+  items?: MerchantOrderItem[];
+
   totalAmount: number;
   paymentStatus: string;
   paymentMethod: string;
@@ -99,7 +115,8 @@ export interface OfferFormValues {
 }
 
 /** Submission of the offer form: edit mode also carries the existing offer's identity. */
-export type OfferFormSubmission = OfferFormValues & Partial<Pick<MerchantOffer, 'id' | 'createdAt' | 'status'>>;
+export type OfferFormSubmission = OfferFormValues &
+  Partial<Pick<MerchantOffer, 'id' | 'createdAt' | 'status'>>;
 
 /** Outcome of a QR validation attempt (merchant scanner). */
 export interface QrValidationResult {

@@ -1,9 +1,18 @@
-import { useState, useMemo } from 'react';
+
+import { useState, useMemo, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { MERCHANT_BASE_PATH, MERCHANT_PAGE_IDS, MERCHANT_DEFAULT_PAGE, MERCHANT_AUTH_PAGES } from '@/config/merchantPages';
+
+import {
+  MERCHANT_BASE_PATH,
+  MERCHANT_PAGE_IDS,
+  MERCHANT_DEFAULT_PAGE,
+  MERCHANT_AUTH_PAGES,
+} from '@/config/merchantPages';
+
 import { resolveSpacePage } from '@/routes/spaceRouting';
 import type { MerchantPageId } from '@/config/merchantPages';
 import type { MerchantNavigateOptions } from '@/types/navigation';
+
 import type {
   MerchantEstablishment,
   MerchantNotification,
@@ -13,14 +22,29 @@ import type {
   OfferFormSubmission,
   QrValidationResult,
 } from '@/types/merchant';
-import { localId, nowLabel } from '@/utils/ids';
+
 import type { ToastKind, ToastState } from '@/types/ui';
 
-/**
- * Merchant workspace: all client-side state and actions of the merchant space.
- * Extracted verbatim from the original single-file App component.
- * Navigation is now URL-driven (React Router); data is still fixture-backed until Step 4.
- */
+import { useAuth } from '@/context/AuthContext';
+
+import {
+  fetchMerchantOffers,
+  createMerchantOffer,
+  updateMerchantOffer,
+  deleteMerchantOffer,
+} from '@/services/merchantOfferService';
+
+import {
+  validatePickup,
+  listMerchantOrders,
+} from '@/services/orderService';
+
+import type { BackendMerchantOrder } from '@/services/orderService';
+
+// ------------------------------------------------------
+// DONNÉES PAR DÉFAUT
+// ------------------------------------------------------
+
 const EMPTY_MERCHANT: MerchantProfile = {
   id: '',
   fullName: '',
@@ -28,7 +52,11 @@ const EMPTY_MERCHANT: MerchantProfile = {
   email: '',
   phone: '',
   personalPhone: '',
-  notificationsPrefs: { newReservations: true, paidOrders: true, lowStock: true },
+  notificationsPrefs: {
+    newReservations: true,
+    paidOrders: true,
+    lowStock: true,
+  },
 };
 
 const EMPTY_ESTABLISHMENT: MerchantEstablishment = {
@@ -45,227 +73,618 @@ const EMPTY_ESTABLISHMENT: MerchantEstablishment = {
   validatedDate: '',
 };
 
+// ------------------------------------------------------
+// CONVERSION DES STATUTS FIREBASE
+// ------------------------------------------------------
+
+function convertirStatutCommande(statut: string): string {
+  switch (statut) {
+    case 'en_attente':
+      return 'En attente';
+
+    case 'payee':
+      return 'Payée / À récupérer';
+
+    case 'retiree':
+      return 'Récupérée';
+
+    case 'annulee':
+      return 'Annulée';
+
+    default:
+      return statut;
+  }
+}
+
+function convertirStatutPaiement(statut: string | null): string {
+  switch (statut) {
+    case 'reussi':
+      return 'Payée';
+
+    case 'initie':
+      return 'En attente';
+
+    case 'echoue':
+    case 'anomalie':
+    case 'a_rembourser':
+      return 'Échoué / Non payé';
+
+    default:
+      return 'Échoué / Non payé';
+  }
+}
+
+// ------------------------------------------------------
+// CONVERSION DATE
+// ------------------------------------------------------
+
+function formaterDate(date: string | null): string {
+  if (!date) return '';
+
+  const parsedDate = new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    return '';
+  }
+
+  return parsedDate.toLocaleString('fr-FR');
+}
+
+// ------------------------------------------------------
+// CONVERSION COMMANDE FIREBASE -> COMMANDE FRONTEND
+// ------------------------------------------------------
+
+function convertirCommandeCommercant(
+  commande: BackendMerchantOrder,
+): MerchantOrder {
+  const lignes = Array.isArray(commande.lignes)
+    ? commande.lignes
+    : [];
+
+  // Convertir chaque ligne Firebase en article frontend.
+  const items = lignes.map((ligne) => ({
+    offerId: ligne.offreId || '',
+    productName: ligne.titre || 'Offre indisponible',
+    productPhoto: ligne.photo || '',
+    unitPrice: Number(ligne.prixUnitaire) || 0,
+    quantity: Number(ligne.quantiteDemandee) || 0,
+    pickupTime: ligne.horaireRecuperation || '',
+  }));
+
+  const premiereLigne = items[0];
+
+  // Quantité totale de tous les articles de la commande.
+  const quantiteTotale = items.reduce(
+    (total, item) => total + item.quantity,
+    0,
+  );
+
+  // Regrouper les noms pour les anciens composants
+  // qui utilisent encore productName.
+  const nomsProduits = items
+    .map((item) => item.productName)
+    .filter(Boolean);
+
+  const horaireRecuperation =
+    premiereLigne?.pickupTime || '';
+
+  return {
+    id: commande.id,
+    qrToken: commande.qrToken || '',
+
+    studentName: commande.studentName || 'Étudiant',
+    studentEmail: commande.studentEmail || '',
+    studentPhone: commande.studentPhone || '',
+
+    offerId: premiereLigne?.offerId || '',
+
+    // Compatibilité avec les composants existants.
+    productName: nomsProduits.length
+      ? nomsProduits.join(' + ')
+      : 'Commande sans produit',
+
+    productPhoto: premiereLigne?.productPhoto || '',
+
+    unitPrice: premiereLigne?.unitPrice || 0,
+
+    quantity: quantiteTotale,
+
+    totalAmount: Number(commande.total) || 0,
+
+    // Nouveau : détails complets de chaque article.
+    items,
+
+    paymentStatus: convertirStatutPaiement(
+      commande.statutPaiement,
+    ),
+
+    paymentMethod: commande.modePaiement || '',
+
+    orderStatus: convertirStatutCommande(
+      commande.statut,
+    ),
+
+    reservationDate: formaterDate(
+      commande.dateCommande,
+    ),
+
+    pickupTime: horaireRecuperation,
+
+    // La date réelle du retrait sera renseignée
+    // lorsque le backend la renverra.
+    collectedAt: null,
+  };
+}
+
+// ------------------------------------------------------
+// HOOK PRINCIPAL
+// ------------------------------------------------------
+
 export function useMerchantWorkspace() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
+
   const { page: currentPage, isKnownPage } = resolveSpacePage(
     pathname,
     MERCHANT_BASE_PATH,
     MERCHANT_PAGE_IDS,
-    MERCHANT_DEFAULT_PAGE
+    MERCHANT_DEFAULT_PAGE,
   );
-  // Login / registration pages are public; everything else is behind the role guard (see SpaceGate).
+
   const isAuthPage = MERCHANT_AUTH_PAGES.includes(currentPage);
+
+  const { status: authStatus, user: authUser } = useAuth();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // États métier Commerçant
-  const [merchant, setMerchant] = useState<MerchantProfile>(EMPTY_MERCHANT);
+  const [merchant, setMerchant] =
+    useState<MerchantProfile>(EMPTY_MERCHANT);
 
-  const [establishment, setEstablishment] = useState<MerchantEstablishment>(EMPTY_ESTABLISHMENT);
+  const [establishment, setEstablishment] =
+    useState<MerchantEstablishment>(EMPTY_ESTABLISHMENT);
 
   const [offers, setOffers] = useState<MerchantOffer[]>([]);
 
   const [orders, setOrders] = useState<MerchantOrder[]>([]);
 
-  const [notifications, setNotifications] = useState<MerchantNotification[]>([]);
+  const [notifications, setNotifications] =
+    useState<MerchantNotification[]>([]);
 
-  // Sélections actives pour Édition d'offre, Détails commande & Validation QR
-  const [editingOfferId, setEditingOfferId] = useState<string | null>(null);
+  const [editingOfferId, setEditingOfferId] =
+    useState<string | null>(null);
 
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [selectedOrderId, setSelectedOrderId] =
+    useState<string | null>(null);
 
   const [prefillQrCode, setPrefillQrCode] = useState('');
 
-  // Toast global
   const [toast, setToast] = useState<ToastState | null>(null);
 
-  const showToast = (message: string, type: ToastKind = 'success') => {
+  const showToast = (
+    message: string,
+    type: ToastKind = 'success',
+  ) => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3800);
   };
 
-  // Compteurs dynamiques
+  // ----------------------------------------------------
+  // CHARGEMENT DES OFFRES DU COMMERÇANT
+  // ----------------------------------------------------
+
+  useEffect(() => {
+    let active = true;
+
+    if (
+      authStatus !== 'authenticated' ||
+      authUser?.role !== 'merchant'
+    ) {
+      setOffers([]);
+
+      return () => {
+        active = false;
+      };
+    }
+
+    fetchMerchantOffers()
+      .then((data) => {
+        if (active) {
+          setOffers(data);
+        }
+      })
+      .catch((error) => {
+        console.error(
+          'Erreur lors du chargement des offres :',
+          error,
+        );
+
+        if (active) {
+          showToast(
+            'Impossible de charger les offres.',
+            'info',
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authStatus, authUser]);
+
+  // ----------------------------------------------------
+  // CHARGEMENT DES COMMANDES DEPUIS FIREBASE
+  // ----------------------------------------------------
+
+  useEffect(() => {
+    let active = true;
+
+    if (
+      authStatus !== 'authenticated' ||
+      authUser?.role !== 'merchant'
+    ) {
+      setOrders([]);
+
+      return () => {
+        active = false;
+      };
+    }
+
+    const chargerCommandes = async () => {
+      try {
+        const commandesFirebase = await listMerchantOrders(100);
+
+        if (!active) return;
+
+        const commandesConverties = commandesFirebase.map(
+          convertirCommandeCommercant,
+        );
+
+        setOrders(commandesConverties);
+      } catch (error) {
+        console.error(
+          'Erreur lors du chargement des commandes commerçant :',
+          error,
+        );
+
+        if (active) {
+          showToast(
+            'Impossible de charger les commandes.',
+            'info',
+          );
+        }
+      }
+    };
+
+    chargerCommandes();
+
+    return () => {
+      active = false;
+    };
+  }, [authStatus, authUser]);
+
+  // ----------------------------------------------------
+  // COMPTEURS DYNAMIQUES
+  // ----------------------------------------------------
+
   const unreadNotificationsCount = useMemo(
     () => notifications.filter((n) => !n.read).length,
-    [notifications]
+    [notifications],
   );
 
   const pendingPickupCount = useMemo(
     () =>
       orders.filter(
-        (o) => o.orderStatus === 'Payée / À récupérer' || o.orderStatus === 'En attente'
+        (order) =>
+          order.orderStatus === 'Payée / À récupérer' ||
+          order.orderStatus === 'En attente',
       ).length,
-    [orders]
+    [orders],
   );
 
-  // Fonction centrale de navigation
-  const navigateTo = (page: MerchantPageId, params: MerchantNavigateOptions = {}) => {
-    if (params.offerId) setEditingOfferId(params.offerId);
-    if (params.orderId) setSelectedOrderId(params.orderId);
-    if (params.qrCode !== undefined) setPrefillQrCode(params.qrCode);
+  // ----------------------------------------------------
+  // NAVIGATION
+  // ----------------------------------------------------
+
+  const navigateTo = (
+    page: MerchantPageId,
+    params: MerchantNavigateOptions = {},
+  ) => {
+    if (params.offerId) {
+      setEditingOfferId(params.offerId);
+    }
+
+    if (params.orderId) {
+      setSelectedOrderId(params.orderId);
+    }
+
+    if (params.qrCode !== undefined) {
+      setPrefillQrCode(params.qrCode);
+    }
+
     navigate(`${MERCHANT_BASE_PATH}/${page}`);
     setMobileMenuOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    window.scrollTo({
+      top: 0,
+      behavior: 'smooth',
+    });
   };
 
-  // Actions CRUD sur les Offres
-  const handleAddOffer = (newOfferData: OfferFormSubmission) => {
-    const newId = localId('OFF');
-    const qty = Number(newOfferData.quantity);
-    const created = {
-      ...newOfferData,
-      id: newId,
-      initialPrice: Number(newOfferData.initialPrice),
-      reducedPrice: Number(newOfferData.reducedPrice),
-      quantity: qty,
-      status: qty === 0 ? 'Épuisée' : qty <= 2 ? 'Stock faible' : 'Active',
-      createdAt: 'À l’instant'
-    };
-    setOffers((prev) => [created, ...prev]);
-    showToast(`Offre « ${created.name} » publiée avec succès !`);
-    navigateTo('offers');
+  // ----------------------------------------------------
+  // CRÉATION D'UNE OFFRE
+  // ----------------------------------------------------
+
+  const handleAddOffer = async (
+    newOfferData: OfferFormSubmission,
+  ) => {
+    try {
+      await createMerchantOffer(newOfferData);
+
+      const updatedOffers = await fetchMerchantOffers();
+      setOffers(updatedOffers);
+
+      showToast(
+        `Offre « ${newOfferData.name} » publiée avec succès !`,
+      );
+
+      navigateTo('offers');
+    } catch (error) {
+      console.error('Erreur création offre :', error);
+
+      showToast(
+        error instanceof Error
+          ? error.message
+          : 'Impossible de publier cette offre.',
+        'info',
+      );
+    }
   };
 
-  const handleUpdateOffer = (updatedOffer: OfferFormSubmission) => {
-    const qty = Number(updatedOffer.quantity);
-    const normalized: MerchantOffer = {
-      ...updatedOffer,
-      id: updatedOffer.id ?? '',
-      createdAt: updatedOffer.createdAt ?? 'À l’instant',
-      initialPrice: Number(updatedOffer.initialPrice),
-      reducedPrice: Number(updatedOffer.reducedPrice),
-      quantity: qty,
-      status: qty === 0 ? 'Épuisée' : qty <= 2 ? 'Stock faible' : 'Active'
-    };
-    setOffers((prev) => prev.map((o) => (o.id === normalized.id ? normalized : o)));
-    showToast(`Les modifications sur « ${normalized.name} » ont été enregistrées.`);
-    navigateTo('offers');
+  // ----------------------------------------------------
+  // MODIFICATION D'UNE OFFRE
+  // ----------------------------------------------------
+
+  const handleUpdateOffer = async (
+    updatedOffer: OfferFormSubmission,
+  ) => {
+    try {
+      await updateMerchantOffer(updatedOffer);
+
+      const updatedOffers = await fetchMerchantOffers();
+      setOffers(updatedOffers);
+
+      showToast(
+        'Les modifications ont été enregistrées.',
+      );
+
+      navigateTo('offers');
+    } catch (error) {
+      console.error('Erreur modification offre :', error);
+
+      showToast(
+        error instanceof Error
+          ? error.message
+          : 'Impossible de modifier cette offre.',
+        'info',
+      );
+    }
   };
 
-  const handleDeleteOffer = (offerId: string) => {
-    const target = offers.find((o) => o.id === offerId);
-    setOffers((prev) => prev.filter((o) => o.id !== offerId));
-    showToast(`L’offre « ${target?.name || offerId} » a été supprimée.`, 'info');
+  // ----------------------------------------------------
+  // SUPPRESSION D'UNE OFFRE
+  // ----------------------------------------------------
+
+  const handleDeleteOffer = async (offerId: string) => {
+    try {
+      const target = offers.find(
+        (offer) => offer.id === offerId,
+      );
+
+      await deleteMerchantOffer(offerId);
+
+      const updatedOffers = await fetchMerchantOffers();
+      setOffers(updatedOffers);
+
+      showToast(
+        `L'offre « ${target?.name || offerId} » a été supprimée.`,
+        'info',
+      );
+    } catch (error) {
+      console.error('Erreur suppression offre :', error);
+
+      showToast(
+        error instanceof Error
+          ? error.message
+          : 'Impossible de supprimer cette offre.',
+        'info',
+      );
+    }
   };
 
-  // Action métier critique : Validation d'un QR Code étudiant
-  // Règle stricte : Seule une commande PAYÉE ("Payée / À récupérer") peut devenir "Récupérée"
-  const handleValidateQrCode = (rawInput: string): QrValidationResult => {
-    const query = rawInput.trim().toUpperCase();
-    if (!query) {
+  // ----------------------------------------------------
+  // VALIDATION DU QR CODE ET ACTUALISATION DES COMMANDES
+  // ----------------------------------------------------
+
+  const handleValidateQrCode = async (
+    rawInput: string,
+  ): Promise<QrValidationResult> => {
+    const code = rawInput.trim();
+
+    if (!code) {
       return {
         status: 'invalid',
         title: 'Code vide ou illisible',
-        message: 'Veuillez scanner un QR Code ou saisir une référence de commande valide (ex: #CS-2026-841).'
+        message:
+          "Veuillez scanner le QR Code présenté par l'étudiant ou saisir son jeton.",
       };
     }
 
-    const matchedOrder = orders.find(
-      (ord) =>
-        ord.id.toUpperCase() === query ||
-        ord.id.replace('#', '').toUpperCase() === query ||
-        ord.qrToken.toUpperCase() === query
-    );
+    try {
+      // Validation réelle côté backend.
+      await validatePickup(code);
 
-    if (!matchedOrder) {
+      // Recharger les commandes depuis Firebase après le retrait.
+      const commandesFirebase = await listMerchantOrders(100);
+
+      const commandesActualisees = commandesFirebase.map(
+        convertirCommandeCommercant,
+      );
+
+      setOrders(commandesActualisees);
+
+      const updatedOrder = commandesActualisees.find(
+        (order) => order.qrToken === code,
+      );
+
+      if (updatedOrder) {
+        setNotifications((previousNotifications) => [
+          {
+            id: `NOTIF-${Date.now()}`,
+            type: 'update',
+            title: `Retrait validé par QR Code (${updatedOrder.id})`,
+            message: `Commande de ${updatedOrder.studentName} marquée comme récupérée.`,
+            timestamp: 'À l’instant',
+            read: false,
+            targetPage: 'order-details',
+            targetId: updatedOrder.id,
+          },
+          ...previousNotifications,
+        ]);
+      }
+
+      showToast('Retrait confirmé par Firebase !');
+
+      return {
+        status: 'success',
+        title: 'QR Code valide — Retrait confirmé !',
+        message:
+          'Le serveur a confirmé le retrait. Les commandes ont été actualisées.',
+        ...(updatedOrder ? { order: updatedOrder } : {}),
+      };
+    } catch (error) {
+      console.error(
+        'Erreur lors de la validation du QR Code :',
+        error,
+      );
+
+      const errorCode =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error
+          ? String(error.code)
+          : '';
+
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : '';
+
+      const normalizedMessage = errorMessage.toLowerCase();
+
+      if (
+        errorCode.includes('not-found') ||
+        normalizedMessage.includes('qr invalide')
+      ) {
+        return {
+          status: 'invalid',
+          title: 'QR Code invalide ou introuvable',
+          message:
+            'Ce QR Code ne correspond à aucune réservation valide.',
+        };
+      }
+
+      if (
+        normalizedMessage.includes('déjà utilisé') ||
+        normalizedMessage.includes('deja utilise')
+      ) {
+        return {
+          status: 'already_collected',
+          title: 'QR Code déjà utilisé',
+          message:
+            'Ce QR Code a déjà été validé. Une deuxième remise est refusée.',
+        };
+      }
+
+      if (errorCode.includes('failed-precondition')) {
+        return {
+          status: 'unpaid',
+          title: 'Commande non payable ou déjà retirée',
+          message:
+            'Le serveur a refusé le retrait : vérifiez le paiement et le statut de la commande.',
+        };
+      }
+
+      if (
+        errorCode.includes('permission-denied') ||
+        errorCode.includes('unauthenticated')
+      ) {
+        return {
+          status: 'invalid',
+          title: 'Validation non autorisée',
+          message:
+            'Vous n’êtes pas autorisé à valider cette commande. Vérifiez votre compte commerçant.',
+        };
+      }
+
+      showToast(
+        'Impossible de contacter le serveur pour valider ce QR Code.',
+        'info',
+      );
+
       return {
         status: 'invalid',
-        title: 'QR Code invalide ou introuvable',
-        message: `Aucune commande enregistrée chez ${establishment.name} ne correspond au code « ${rawInput} ».`
+        title: 'Erreur de validation',
+        message:
+          'La validation du retrait a échoué. Vérifiez votre connexion puis réessayez.',
       };
     }
-
-    if (matchedOrder.orderStatus === 'Récupérée') {
-      return {
-        status: 'already_collected',
-        title: 'Commande déjà récupérée',
-        message: `Ce QR Code (${matchedOrder.id}) a déjà été validé le ${
-          matchedOrder.collectedAt || 'précédemment'
-        }. Remise en double refusée.`,
-        order: matchedOrder
-      };
-    }
-
-    if (matchedOrder.paymentStatus !== 'Payée' || matchedOrder.orderStatus === 'En attente') {
-      return {
-        status: 'unpaid',
-        title: 'Paiement non confirmé — Validation refusée',
-        message: `La commande ${matchedOrder.id} de ${matchedOrder.studentName} est en statut « ${matchedOrder.paymentStatus} ». Conformément aux règles CampusSave, une commande non payée ne peut pas être remise.`,
-        order: matchedOrder
-      };
-    }
-
-    if (matchedOrder.orderStatus === 'Annulée') {
-      return {
-        status: 'invalid',
-        title: 'Commande annulée',
-        message: `La commande ${matchedOrder.id} a été annulée suite à un échec de paiement.`,
-        order: matchedOrder
-      };
-    }
-
-    // Succès : la commande est payée et prête à récupérer -> Passage à "Récupérée"
-    const nowTime = nowLabel();
-    const updatedOrder = {
-      ...matchedOrder,
-      orderStatus: 'Récupérée',
-      collectedAt: nowTime
-    };
-
-    setOrders((prev) => prev.map((o) => (o.id === matchedOrder.id ? updatedOrder : o)));
-    setNotifications((prev) => [
-      {
-        id: `NOTIF-${Date.now()}`,
-        type: 'update',
-        title: `Retrait validé par QR Code (${matchedOrder.id})`,
-        message: `Commande de ${matchedOrder.studentName} (${matchedOrder.quantity}× ${matchedOrder.productName}) marquée comme Récupérée.`,
-        timestamp: 'À l’instant',
-        read: false,
-        targetPage: 'order-details',
-        targetId: matchedOrder.id
-      },
-      ...prev
-    ]);
-
-    showToast(`Commande ${matchedOrder.id} validée et marquée comme Récupérée !`);
-
-    return {
-      status: 'success',
-      title: 'QR Code valide — Retrait confirmé !',
-      message: `La commande ${matchedOrder.id} a été vérifiée et mise à jour au statut « Récupérée ».`,
-      order: updatedOrder
-    };
   };
+
+  // ----------------------------------------------------
+  // RETOUR DU WORKSPACE
+  // ----------------------------------------------------
 
   return {
     currentPage,
     isAuthPage,
     isKnownPage,
+
     mobileMenuOpen,
     setMobileMenuOpen,
+
     merchant,
     setMerchant,
+
     establishment,
     setEstablishment,
+
     offers,
     orders,
+
     notifications,
     setNotifications,
+
     editingOfferId,
     setEditingOfferId,
+
     selectedOrderId,
     prefillQrCode,
+
     toast,
     showToast,
+
     unreadNotificationsCount,
     pendingPickupCount,
+
     navigateTo,
+
     handleAddOffer,
     handleUpdateOffer,
     handleDeleteOffer,
-    handleValidateQrCode
+
+    handleValidateQrCode,
   };
 }
 
-export type MerchantWorkspace = ReturnType<typeof useMerchantWorkspace>;
+export type MerchantWorkspace =
+  ReturnType<typeof useMerchantWorkspace>;

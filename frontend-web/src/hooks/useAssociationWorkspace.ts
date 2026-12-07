@@ -1,6 +1,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { doc, onSnapshot } from 'firebase/firestore'
 
 import {
   ASSOCIATION_BASE_PATH,
@@ -13,10 +14,13 @@ import type { ToastKind, ToastState } from '@/types/ui'
 import type { StudentNavigateOptions } from '@/types/navigation'
 import type { Restaurant, StudentOffer } from '@/types/student'
 import { subscribeToPublicOffers } from '@/services/offerService'
+import { useAuth } from '@/context/AuthContext'
+import { db } from '@/config/firebase'
 
 export function useAssociationWorkspace() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
+  const { user, status } = useAuth()
 
   const { page: currentPage, isKnownPage } = resolveSpacePage(
     pathname,
@@ -35,11 +39,11 @@ export function useAssociationWorkspace() {
   const [draftQuantity, setDraftQuantity] = useState(1)
 
   const [association, setAssociation] = useState({
-    name: 'Club Informatique ESSECT',
-    memberCount: 45,
-    university: 'Université de Tunis',
-    email: 'contact@ci-essect.tn',
+    name: '',
+    university: '',
+    email: '',
     avatar: null as string | null,
+    ecoPoints: 0,
   })
 
   const showToast = (message: string, type: ToastKind = 'success') => {
@@ -47,6 +51,120 @@ export function useAssociationWorkspace() {
     setTimeout(() => setToast(null), 3800)
   }
 
+  // Chargement en temps réel du profil de l'association et de son solde.
+  useEffect(() => {
+    if (status === 'loading') return
+
+    if (
+      status !== 'authenticated' ||
+      !user?.uid ||
+      user.role !== 'association'
+    ) {
+      setAssociation({
+        name: '',
+        university: '',
+        email: '',
+        avatar: null,
+        ecoPoints: 0,
+      })
+      return
+    }
+
+    // Valeurs provisoires provenant du contexte Auth.
+    setAssociation({
+      name: user.name || 'Association',
+      university: '',
+      email: user.email || '',
+      avatar: null,
+      ecoPoints: 0,
+    })
+
+    // Document personnel de l'utilisateur.
+    const userRef = doc(db, 'users', user.uid)
+
+    const unsubscribeUser = onSnapshot(
+      userRef,
+      (snapshot) => {
+        if (!snapshot.exists()) {
+          setAssociation((current) => ({
+            ...current,
+            email: user.email || '',
+            ecoPoints: 0,
+          }))
+          return
+        }
+
+        const data = snapshot.data()
+
+        setAssociation((current) => ({
+          ...current,
+          email:
+            typeof data.email === 'string'
+              ? data.email
+              : user.email || '',
+          ecoPoints:
+            typeof data.soldeEcoPoints === 'number'
+              ? data.soldeEcoPoints
+              : 0,
+        }))
+      },
+      (error) => {
+        console.error(
+          'Erreur de chargement du profil utilisateur de l’association :',
+          error
+        )
+      }
+    )
+
+    // Document spécifique à l'association.
+    const associationRef = doc(db, 'associations', user.uid)
+
+    const unsubscribeAssociation = onSnapshot(
+      associationRef,
+      (snapshot) => {
+        if (!snapshot.exists()) {
+          setAssociation((current) => ({
+            ...current,
+            name: user.name || 'Association',
+            university: '',
+            avatar: null,
+          }))
+          return
+        }
+
+        const data = snapshot.data()
+
+        setAssociation((current) => ({
+          ...current,
+          name:
+            typeof data.nomClub === 'string' && data.nomClub.trim()
+              ? data.nomClub
+              : user.name || 'Association',
+          university:
+            typeof data.universite === 'string'
+              ? data.universite
+              : '',
+          avatar:
+            typeof data.avatar === 'string'
+              ? data.avatar
+              : null,
+        }))
+      },
+      (error) => {
+        console.error(
+          'Erreur de chargement du profil de l’association :',
+          error
+        )
+      }
+    )
+
+    return () => {
+      unsubscribeUser()
+      unsubscribeAssociation()
+    }
+  }, [status, user?.uid, user?.email, user?.name, user?.role])
+
+  // Chargement des offres publiques.
   useEffect(() => {
     return subscribeToPublicOffers(
       ({ offers: loadedOffers, restaurants: loadedRestaurants }) => {
@@ -54,7 +172,10 @@ export function useAssociationWorkspace() {
         setRestaurants(loadedRestaurants)
       },
       (error) => {
-        console.error('Erreur de chargement des offres Association :', error)
+        console.error(
+          'Erreur de chargement des offres Association :',
+          error
+        )
       }
     )
   }, [])

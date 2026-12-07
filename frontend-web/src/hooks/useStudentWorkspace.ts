@@ -1,5 +1,5 @@
 ﻿
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { doc, onSnapshot, Timestamp } from 'firebase/firestore'
 
@@ -42,6 +42,82 @@ const EMPTY_STUDENT: StudentProfile = {
   memberSince: '',
 }
 
+const ORDER_STATUS_MAP: Record<
+  string,
+  { orderStatus: string; paymentStatus: string }
+> = {
+  en_attente: {
+    orderStatus: 'En attente de paiement',
+    paymentStatus: 'En attente',
+  },
+  payee: {
+    orderStatus: 'Confirmée',
+    paymentStatus: 'Payée',
+  },
+  retiree: {
+    orderStatus: 'Récupérée',
+    paymentStatus: 'Payée',
+  },
+  annulee: {
+    orderStatus: 'Annulée',
+    paymentStatus: 'Annulée',
+  },
+}
+
+function mapBackendOrders(
+  backendOrders: Awaited<ReturnType<typeof listMyOrders>>
+): StudentOrder[] {
+  return backendOrders.map((order) => {
+    const firstLine = order.lignes[0]
+
+    const mappedStatus = ORDER_STATUS_MAP[order.statut] ?? {
+      orderStatus: order.statut,
+      paymentStatus: 'Inconnu',
+    }
+
+    const items: StudentOrderItem[] = order.lignes.map((line) => ({
+      offerId: line.offreId,
+      productTitle: line.titre || 'Offre indisponible',
+      productImage: line.photo ?? '',
+      quantity: line.quantiteDemandee,
+      initialUnitPrice: line.prixInitial ?? line.prixUnitaire,
+      unitPrice: line.prixUnitaire,
+      pickupHours: line.horaireRecuperation || 'À confirmer',
+      weightKg: 0,
+    }))
+
+    return {
+      id: order.id,
+      offerId: firstLine?.offreId ?? '',
+      productTitle: firstLine
+        ? firstLine.titre || 'Offre indisponible'
+        : 'Commande sans article',
+      productImage: firstLine?.photo ?? '',
+      items,
+      restaurantId: order.commercantId,
+      restaurantName: order.nomCommerce || 'Commerce',
+      restaurantAddress: order.adresseCommerce || '',
+      quantity: items.reduce(
+        (total, item) => total + item.quantity,
+        0
+      ),
+      initialUnitPrice:
+        firstLine?.prixInitial ?? firstLine?.prixUnitaire ?? 0,
+      unitPrice: firstLine?.prixUnitaire ?? 0,
+      totalAmount: order.total,
+      pickupHours: firstLine?.horaireRecuperation || 'À confirmer',
+      createdAt: order.dateCommande
+        ? new Date(order.dateCommande).toLocaleString('fr-FR')
+        : 'Date inconnue',
+      paymentStatus: mappedStatus.paymentStatus,
+      orderStatus: mappedStatus.orderStatus,
+      paymentMethod: 'À confirmer',
+      qrToken: order.qrToken,
+      weightKg: 0,
+    }
+  })
+}
+
 export function useStudentWorkspace() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -82,6 +158,18 @@ export function useStudentWorkspace() {
     setToast({ message, type })
     setTimeout(() => setToast(null), 3800)
   }
+
+  // Actualisation des commandes après un paiement.
+  const refreshOrders = useCallback(async () => {
+    if (status !== 'authenticated' || !user?.uid) {
+      return
+    }
+
+    const backendOrders = await listMyOrders(100)
+    const mappedOrders = mapBackendOrders(backendOrders)
+
+    setOrders(mappedOrders)
+  }, [status, user?.uid])
 
   // Chargement des offres et commerces publics.
   useEffect(() => {
@@ -150,7 +238,7 @@ export function useStudentWorkspace() {
     return unsubscribe
   }, [status, user?.uid, user?.email, user?.name])
 
-  // Chargement de l'historique personnel depuis Firebase.
+  // Chargement initial de l'historique personnel depuis Firebase.
   useEffect(() => {
     let cancelled = false
 
@@ -168,90 +256,7 @@ export function useStudentWorkspace() {
 
         if (cancelled) return
 
-        const statusMap: Record<
-          string,
-          { orderStatus: string; paymentStatus: string }
-        > = {
-          en_attente: {
-            orderStatus: 'En attente de paiement',
-            paymentStatus: 'En attente',
-          },
-          payee: {
-            orderStatus: 'Confirmée',
-            paymentStatus: 'Payée',
-          },
-          retiree: {
-            orderStatus: 'Récupérée',
-            paymentStatus: 'Payée',
-          },
-          annulee: {
-            orderStatus: 'Annulée',
-            paymentStatus: 'Annulée',
-          },
-        }
-
-        const mappedOrders: StudentOrder[] = backendOrders.map((order) => {
-          const firstLine = order.lignes[0]
-
-          const mappedStatus = statusMap[order.statut] ?? {
-            orderStatus: order.statut,
-            paymentStatus: 'Inconnu',
-          }
-
-          // Conversion de toutes les lignes de la commande.
-          const items: StudentOrderItem[] = order.lignes.map((line) => ({
-            offerId: line.offreId,
-            productTitle: line.titre || 'Offre indisponible',
-            productImage: line.photo ?? '',
-            quantity: line.quantiteDemandee,
-            initialUnitPrice: line.prixInitial ?? line.prixUnitaire,
-            unitPrice: line.prixUnitaire,
-            pickupHours: line.horaireRecuperation || 'À confirmer',
-            weightKg: 0,
-          }))
-
-          return {
-            id: order.id,
-
-            // Compatibilité avec les anciennes pages.
-            offerId: firstLine?.offreId ?? '',
-            productTitle: firstLine
-              ? firstLine.titre || 'Offre indisponible'
-              : 'Commande sans article',
-            productImage: firstLine?.photo ?? '',
-
-            // Liste complète des articles.
-            items,
-
-            restaurantId: order.commercantId,
-            restaurantName: order.nomCommerce || 'Commerce',
-            restaurantAddress: order.adresseCommerce || '',
-
-            quantity: items.reduce(
-              (total, item) => total + item.quantity,
-              0
-            ),
-
-            initialUnitPrice:
-              firstLine?.prixInitial ?? firstLine?.prixUnitaire ?? 0,
-            unitPrice: firstLine?.prixUnitaire ?? 0,
-            totalAmount: order.total,
-
-            pickupHours: firstLine?.horaireRecuperation || 'À confirmer',
-
-            createdAt: order.dateCommande
-              ? new Date(order.dateCommande).toLocaleString('fr-FR')
-              : 'Date inconnue',
-
-            paymentStatus: mappedStatus.paymentStatus,
-            orderStatus: mappedStatus.orderStatus,
-            paymentMethod: 'À confirmer',
-            qrToken: order.qrToken,
-            weightKg: 0,
-          }
-        })
-
-        setOrders(mappedOrders)
+        setOrders(mapBackendOrders(backendOrders))
       } catch (error) {
         if (!cancelled) {
           console.error('Erreur de chargement de l’historique :', error)
@@ -477,6 +482,7 @@ export function useStudentWorkspace() {
     navigateTo,
     handleCreatePendingOrder,
     isCreatingOrder,
+    refreshOrders,
   }
 }
 

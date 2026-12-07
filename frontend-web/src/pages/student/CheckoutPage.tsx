@@ -9,16 +9,17 @@ import { paymentService } from '@/services/paymentService';
 
 interface CheckoutPageProps {
   onNavigate: (page: StudentPageId) => void;
+  onPaymentSimulated?: (orderId: string) => Promise<void>;
 }
 
-const CheckoutPage = ({ onNavigate }: CheckoutPageProps) => {
+const CheckoutPage = ({
+  onNavigate,
+  onPaymentSimulated,
+}: CheckoutPageProps) => {
   const { cartItems, getCartTotal } = useCart();
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Conserve l'identifiant si la commande est créée mais
-  // que l'initialisation du paiement échoue.
   const [createdOrderId, setCreatedOrderId] = useState<string | null>(null);
 
   const total = getCartTotal();
@@ -38,12 +39,10 @@ const CheckoutPage = ({ onNavigate }: CheckoutPageProps) => {
     try {
       let orderId = createdOrderId;
 
-      // Étape 1 : créer la commande sur Firebase.
-      // Si elle existe déjà, on réutilise son identifiant
-      // pour éviter de créer une deuxième commande lors d'une nouvelle tentative.
+      // Étape 1 : créer la commande sur Firebase si nécessaire.
       if (!orderId) {
         const order = await createOrder(
-          cartItems.map(item => ({
+          cartItems.map((item) => ({
             offreId: item.id,
             quantite: item.quantity,
           }))
@@ -53,15 +52,24 @@ const CheckoutPage = ({ onNavigate }: CheckoutPageProps) => {
         setCreatedOrderId(orderId);
       }
 
-      // Étape 2 : demander le lien de paiement Konnect.
-      const { paymentUrl } = await paymentService.startPayment(
+      // Étape 2 : lancer le paiement.
+      const paymentResult = await paymentService.startPayment(
         orderId,
         'konnect'
       );
 
-      // Étape 3 : rediriger vers la page de paiement.
-      // Le paiement ne doit pas être considéré comme confirmé ici.
-      window.location.assign(paymentUrl);
+      // Étape 3 : gérer le résultat du paiement.
+      if (paymentResult.mode === 'simulation') {
+        if (onPaymentSimulated) {
+          await onPaymentSimulated(orderId);
+        } else {
+          onNavigate('orders');
+        }
+        return;
+      }
+
+      // Paiement réel : redirection vers Konnect.
+      window.location.assign(paymentResult.paymentUrl);
     } catch (err) {
       console.error('Erreur lors du paiement :', err);
 
@@ -70,9 +78,7 @@ const CheckoutPage = ({ onNavigate }: CheckoutPageProps) => {
           ? err.message
           : 'Une erreur inattendue est survenue.';
 
-      setError(
-        `Impossible de lancer le paiement : ${message}`
-      );
+      setError(`Impossible de lancer le paiement : ${message}`);
     } finally {
       setIsProcessing(false);
     }
