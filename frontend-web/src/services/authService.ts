@@ -1,99 +1,65 @@
+import { 
+  signInWithEmailAndPassword, 
+  createUserWithEmailAndPassword, 
+  signOut,
+  sendPasswordResetEmail
+} from 'firebase/auth';
+import { doc, setDoc, collection, getDocs } from 'firebase/firestore';
+import { auth, db } from '@/config/firebase';
+import type { UserRole } from '@/context/AuthContext';
 
-import { sendPasswordResetEmail } from 'firebase/auth';
-import { auth } from '@/config/firebase';
-import type { AuthUser, UserRole } from '@/context/AuthContext';
-
-const USERS_DB_KEY = 'campusSave_mock_users';
-
-// Anciennes fonctions conservées temporairement pour compatibilité.
-interface MockUser {
-  uid: string;
-  role: UserRole;
-  name: string;
+interface SignUpForm {
   email: string;
   password: string;
+  fullName?: string;
+  name?: string;
+  clubName?: string;
+  phone?: string;
+  filiere?: string;
+  etablissement?: string;
 }
 
-interface StudentForm {
-  fullName: string;
-  email: string;
-  password: string;
+interface UserProfile {
+  role?: UserRole;
+  [key: string]: unknown;
 }
-
-const getUsers = (): MockUser[] => {
-  const users = localStorage.getItem(USERS_DB_KEY);
-  return users ? JSON.parse(users) : [];
-};
-
-const saveUser = (user: MockUser) => {
-  const users = getUsers();
-  users.push(user);
-  localStorage.setItem(USERS_DB_KEY, JSON.stringify(users));
-};
 
 export const authService = {
-  async signIn(
-    role: UserRole,
-    email: string,
-    password: string
-  ): Promise<AuthUser> {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-
-    const users = getUsers();
-    const user = users.find(
-      (u) => u.email === email && u.password === password
-    );
-
-    if (!user) {
-      throw new Error('Email ou mot de passe incorrect.');
-    }
-
-    if (user.role !== role) {
-      throw new Error(`Ce compte n'est pas un compte ${role}.`);
-    }
-
-    return {
-      uid: user.uid,
-      role: user.role,
-      email: user.email,
-      name: user.name,
-    };
+  async signIn(email: string, password: string) {
+    const userCredential = await signInWithEmailAndPassword(auth, email, password);
+    return userCredential.user;
   },
 
-  async signUpStudent(form: StudentForm): Promise<AuthUser> {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-
-    const users = getUsers();
-
-    if (users.some((u) => u.email === form.email)) {
-      throw new Error('Cet email est déjà utilisé.');
-    }
-
-    const newUser: MockUser = {
-      uid: crypto.randomUUID(),
-      role: 'student',
-      name: form.fullName,
+  async signUp(form: SignUpForm, role: UserRole) {
+    const userCredential = await createUserWithEmailAndPassword(auth, form.email, form.password);
+    
+    await setDoc(doc(db, 'users', userCredential.user.uid), {
+      name: form.fullName || form.name || form.clubName || 'Utilisateur',
       email: form.email,
-      password: form.password,
-    };
+      role: role,
+      phone: form.phone || '',
+      filiere: form.filiere || '',
+      etablissement: form.etablissement || '',
+      status: role === 'merchant' ? 'pending' : 'approved',
+      createdAt: new Date().toISOString()
+    });
 
-    saveUser(newUser);
-
-    return {
-      uid: newUser.uid,
-      role: 'student',
-      email: newUser.email,
-      name: newUser.name,
-    };
+    return userCredential.user;
   },
 
-  async sendPasswordReset(email: string): Promise<void> {
-    const normalizedEmail = email.trim();
-
-    if (!normalizedEmail) {
-      throw new Error('Veuillez saisir votre adresse email.');
-    }
-
-    await sendPasswordResetEmail(auth, normalizedEmail);
+  async logout() {
+    await signOut(auth);
   },
+
+  async sendPasswordReset(email: string) {
+    await sendPasswordResetEmail(auth, email);
+  },
+
+  // Retrieve all merchants for the admin.
+  async getAllMerchants() {
+    const querySnapshot = await getDocs(collection(db, 'users'));
+    return querySnapshot.docs
+      .map(userDoc => ({ uid: userDoc.id, ...userDoc.data() } as UserProfile & { uid: string }))
+      .filter(user => user.role === 'merchant');
+  }
 };

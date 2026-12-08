@@ -1,489 +1,191 @@
-﻿
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
-import { doc, onSnapshot, Timestamp } from 'firebase/firestore'
+﻿import { useState, useMemo } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { STUDENT_BASE_PATH, STUDENT_PAGE_IDS, STUDENT_DEFAULT_PAGE, STUDENT_AUTH_PAGES } from '@/config/studentPages';
+import { resolveSpacePage } from '@/routes/spaceRouting';
+import type { StudentPageId } from '@/config/studentPages';
+import type { StudentNavigateOptions } from '@/types/navigation';
+import type { StudentNotification, StudentProfile } from '@/types/student';
+import { localId } from '@/utils/ids';
+import type { ToastKind, ToastState } from '@/types/ui';
+import { useAuth } from '@/context/AuthContext';
 
-import {
-  STUDENT_BASE_PATH,
-  STUDENT_PAGE_IDS,
-  STUDENT_DEFAULT_PAGE,
-  STUDENT_AUTH_PAGES,
-} from '@/config/studentPages'
-
-import { resolveSpacePage } from '@/routes/spaceRouting'
-import type { StudentPageId } from '@/config/studentPages'
-import type { StudentNavigateOptions } from '@/types/navigation'
-
-import type {
-  Restaurant,
-  StudentNotification,
-  StudentOffer,
-  StudentOrder,
-  StudentOrderItem,
-  StudentProfile,
-} from '@/types/student'
-
-import { useAuth } from '@/context/AuthContext'
-import { createOrder, listMyOrders } from '@/services/orderService'
-import { errorMessage } from '@/services/errors'
-import type { ToastKind, ToastState } from '@/types/ui'
-import { subscribeToPublicOffers } from '@/services/offerService'
-import { db } from '@/config/firebase'
-
-const EMPTY_STUDENT: StudentProfile = {
-  id: '',
-  fullName: '',
-  email: '',
-  phone: '',
-  filiere: '',
-  etablissement: '',
-  avatar: '',
-  ecoPoints: 0,
-  memberSince: '',
+interface Restaurant {
+  id: string;
+  name: string;
+  address: string;
+  distanceMeters: number;
+  type: string;
+  pickupHours: string;
+  activeOffersCount: number;
+  coords: { x: number; y: number };
 }
 
-const ORDER_STATUS_MAP: Record<
-  string,
-  { orderStatus: string; paymentStatus: string }
-> = {
-  en_attente: {
-    orderStatus: 'En attente de paiement',
-    paymentStatus: 'En attente',
-  },
-  payee: {
-    orderStatus: 'Confirmée',
-    paymentStatus: 'Payée',
-  },
-  retiree: {
-    orderStatus: 'Récupérée',
-    paymentStatus: 'Payée',
-  },
-  annulee: {
-    orderStatus: 'Annulée',
-    paymentStatus: 'Annulée',
-  },
+interface Offer {
+  id: string;
+  title: string;
+  description: string;
+  initialPrice: number;
+  reducedPrice: number;
+  category: string;
+  image: string;
+  quantity: number;
+  pickupHours: string;
+  restaurantId: string;
+  weightKg: number;
+  featured: boolean;
+  isRecent: boolean;
+  isSurpriseBasket: boolean;
 }
 
-function mapBackendOrders(
-  backendOrders: Awaited<ReturnType<typeof listMyOrders>>
-): StudentOrder[] {
-  return backendOrders.map((order) => {
-    const firstLine = order.lignes[0]
-
-    const mappedStatus = ORDER_STATUS_MAP[order.statut] ?? {
-      orderStatus: order.statut,
-      paymentStatus: 'Inconnu',
-    }
-
-    const items: StudentOrderItem[] = order.lignes.map((line) => ({
-      offerId: line.offreId,
-      productTitle: line.titre || 'Offre indisponible',
-      productImage: line.photo ?? '',
-      quantity: line.quantiteDemandee,
-      initialUnitPrice: line.prixInitial ?? line.prixUnitaire,
-      unitPrice: line.prixUnitaire,
-      pickupHours: line.horaireRecuperation || 'À confirmer',
-      weightKg: 0,
-    }))
-
-    return {
-      id: order.id,
-      offerId: firstLine?.offreId ?? '',
-      productTitle: firstLine
-        ? firstLine.titre || 'Offre indisponible'
-        : 'Commande sans article',
-      productImage: firstLine?.photo ?? '',
-      items,
-      restaurantId: order.commercantId,
-      restaurantName: order.nomCommerce || 'Commerce',
-      restaurantAddress: order.adresseCommerce || '',
-      quantity: items.reduce(
-        (total, item) => total + item.quantity,
-        0
-      ),
-      initialUnitPrice:
-        firstLine?.prixInitial ?? firstLine?.prixUnitaire ?? 0,
-      unitPrice: firstLine?.prixUnitaire ?? 0,
-      totalAmount: order.total,
-      pickupHours: firstLine?.horaireRecuperation || 'À confirmer',
-      createdAt: order.dateCommande
-        ? new Date(order.dateCommande).toLocaleString('fr-FR')
-        : 'Date inconnue',
-      paymentStatus: mappedStatus.paymentStatus,
-      orderStatus: mappedStatus.orderStatus,
-      paymentMethod: 'À confirmer',
-      qrToken: order.qrToken,
-      weightKg: 0,
-    }
-  })
+interface CartItem {
+  id: string;
+  title: string;
+  imageUrl: string;
+  quantity: number;
+  initialPrice: number;
+  discountedPrice: number;
 }
+
+interface StudentOrder {
+  id: string;
+  offerId: string;
+  productTitle: string;
+  productImage: string;
+  restaurantId: string;
+  restaurantName: string;
+  restaurantAddress: string;
+  quantity: number;
+  initialUnitPrice: number;
+  unitPrice: number;
+  totalAmount: number;
+  pickupHours: string;
+  createdAt: string;
+  paymentStatus: string;
+  orderStatus: string;
+  paymentMethod: string;
+  qrToken: string | null;
+  weightKg: number;
+}
+
+const MOCK_RESTAURANTS: Restaurant[] = [
+  { id: 'r1', name: 'Cafétéria ESSECT', address: 'Bâtiment principal', distanceMeters: 50, type: 'Cafétéria', pickupHours: '12h - 15h', activeOffersCount: 2, coords: { x: 60, y: 40 } },
+  { id: 'r2', name: 'Pâtisserie Le Délice', address: 'Rue de Montfleury', distanceMeters: 200, type: 'Pâtisserie', pickupHours: '16h - 19h', activeOffersCount: 1, coords: { x: 30, y: 60 } },
+];
+
+const MOCK_OFFERS: Offer[] = [
+  { id: 'o1', title: 'Sandwich Poulet + Jus', description: 'Délicieux sandwich.', initialPrice: 7.500, reducedPrice: 4.000, category: 'Sandwichs & Paninis', image: 'https://images.unsplash.com/photo-1528735602780-2552fd46c7af?q=80&w=600&auto=format&fit=crop', quantity: 10, pickupHours: '12:00 - 14:00', restaurantId: 'r1', weightKg: 0.3, featured: true, isRecent: true, isSurpriseBasket: false },
+  { id: 'o2', title: 'Assortiment de 3 Pâtisseries', description: 'Trois pâtisseries.', initialPrice: 9.000, reducedPrice: 5.500, category: 'Viennoiseries & Pâtisseries', image: 'https://images.unsplash.com/photo-1550617931-e17a7b70dce2?q=80&w=600&auto=format&fit=crop', quantity: 5, pickupHours: '16:00 - 18:00', restaurantId: 'r2', weightKg: 0.4, featured: true, isRecent: false, isSurpriseBasket: false },
+  { id: 'o3', title: 'Panier Surprise', description: 'Mélange d\'invendus.', initialPrice: 15.000, reducedPrice: 6.000, category: 'Paniers Surprise', image: 'https://images.unsplash.com/photo-1542838132-92c53300491e?q=80&w=600&auto=format&fit=crop', quantity: 3, pickupHours: '18:00 - 19:00', restaurantId: 'r1', weightKg: 0.8, featured: false, isRecent: true, isSurpriseBasket: true }
+];
 
 export function useStudentWorkspace() {
-  const navigate = useNavigate()
-  const { pathname } = useLocation()
-  const { user, status } = useAuth()
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const { user } = useAuth();
+  
+  const { page: currentPage, isKnownPage } = resolveSpacePage(pathname, STUDENT_BASE_PATH, STUDENT_PAGE_IDS, STUDENT_DEFAULT_PAGE);
+  const isAuthPage = STUDENT_AUTH_PAGES.includes(currentPage);
 
-  const { page: currentPage, isKnownPage } = resolveSpacePage(
-    pathname,
-    STUDENT_BASE_PATH,
-    STUDENT_PAGE_IDS,
-    STUDENT_DEFAULT_PAGE
-  )
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  
+  // On initialise avec Firebase
+  const [studentState, setStudentState] = useState<StudentProfile>({
+    id: user?.uid || '',
+    fullName: user?.name || '',
+    email: user?.email || '',
+    phone: user?.phone || '',
+    filiere: user?.filiere || '',
+    etablissement: user?.etablissement || '',
+    avatar: '',
+    ecoPoints: 340,
+    memberSince: new Date().toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }),
+  });
 
-  const isAuthPage = STUDENT_AUTH_PAGES.includes(currentPage)
+  const student: StudentProfile = {
+    ...studentState,
+    id: user?.uid || studentState.id,
+    fullName: user?.name || studentState.fullName,
+    email: user?.email || studentState.email,
+    phone: user?.phone || studentState.phone,
+    filiere: user?.filiere || studentState.filiere,
+    etablissement: user?.etablissement || studentState.etablissement,
+  };
 
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [student, setStudent] = useState<StudentProfile>(EMPTY_STUDENT)
-
-  const [restaurants, setRestaurants] = useState<Restaurant[]>([])
-  const [offers, setOffers] = useState<StudentOffer[]>([])
-
-  const [orders, setOrders] = useState<StudentOrder[]>([])
-  const [isCreatingOrder, setIsCreatingOrder] = useState(false)
-  const creatingOrderRef = useRef(false)
-
-  const [notifications, setNotifications] = useState<StudentNotification[]>([])
-
-  const [selectedOfferId, setSelectedOfferId] = useState<string | null>(null)
-  const [draftQuantity, setDraftQuantity] = useState(1)
-  const [activeOrderId, setActiveOrderId] = useState<string | null>(null)
-
-  const [exploreSearchProduct, setExploreSearchProduct] = useState('')
-  const [exploreSearchRestaurant, setExploreSearchRestaurant] = useState('')
-  const [exploreCategory, setExploreCategory] = useState('Tous')
-
-  const [toast, setToast] = useState<ToastState | null>(null)
+  const [restaurants] = useState<Restaurant[]>(MOCK_RESTAURANTS);
+  const [offers] = useState<Offer[]>(MOCK_OFFERS);
+  const [orders, setOrders] = useState<StudentOrder[]>([]);
+  const [notifications, setNotifications] = useState<StudentNotification[]>([]);
+  
+  const [selectedOfferId, setSelectedOfferId] = useState<string | null>(null);
+  const [draftQuantity, setDraftQuantity] = useState(1);
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
+  const [exploreSearchProduct, setExploreSearchProduct] = useState('');
+  const [exploreSearchRestaurant, setExploreSearchRestaurant] = useState('');
+  const [exploreCategory, setExploreCategory] = useState('Tous');
+  const [toast, setToast] = useState<ToastState | null>(null);
 
   const showToast = (message: string, type: ToastKind = 'success') => {
-    setToast({ message, type })
-    setTimeout(() => setToast(null), 3800)
-  }
+    setToast({ message, type });
+    setTimeout(() => { setToast(null); }, 3800);
+  };
 
-  // Actualisation des commandes après un paiement.
-  const refreshOrders = useCallback(async () => {
-    if (status !== 'authenticated' || !user?.uid) {
-      return
-    }
+  const selectedOffer = useMemo(() => offers.find((o) => o.id === selectedOfferId), [offers, selectedOfferId]);
+  const activeOrder = useMemo(() => orders.find((ord) => ord.id === activeOrderId), [orders, activeOrderId]);
+  const getRestaurant = (restId: string) => restaurants.find((r) => r.id === restId);
 
-    const backendOrders = await listMyOrders(100)
-    const mappedOrders = mapBackendOrders(backendOrders)
+  const unreadNotificationsCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
+  const activeOrdersCount = useMemo(() => orders.filter((o) => o.orderStatus.includes('Confirmée') || o.orderStatus.includes('attente')).length, [orders]);
 
-    setOrders(mappedOrders)
-  }, [status, user?.uid])
+  const navigateTo = (page: StudentPageId, options: StudentNavigateOptions = {}) => {
+    if (options.offerId) { setSelectedOfferId(options.offerId); setDraftQuantity(options.quantity || 1); }
+    if (options.orderId) { setActiveOrderId(options.orderId); }
+    if (options.searchProduct !== undefined) setExploreSearchProduct(options.searchProduct);
+    if (options.searchRestaurant !== undefined) setExploreSearchRestaurant(options.searchRestaurant);
+    if (options.category !== undefined) setExploreCategory(options.category);
+    navigate(`${STUDENT_BASE_PATH}/${page}`);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-  // Chargement des offres et commerces publics.
-  useEffect(() => {
-    return subscribeToPublicOffers(
-      ({ offers: loadedOffers, restaurants: loadedRestaurants }) => {
-        setOffers(loadedOffers)
-        setRestaurants(loadedRestaurants)
-      },
-      (error) => {
-        console.error('Erreur de chargement des offres étudiant :', error)
-      }
-    )
-  }, [])
+  const handleCartCheckout = (cartItems: CartItem[]) => {
+    const newOrders = cartItems.map((item) => {
+      const offer = offers.find(o => o.id === item.id);
+      const rest = getRestaurant(offer?.restaurantId || 'r1');
+      return {
+        id: localId('CMD'), offerId: item.id, productTitle: item.title, productImage: item.imageUrl,
+        restaurantId: offer?.restaurantId || 'r1', restaurantName: rest?.name || 'Commerçant',
+        restaurantAddress: rest?.address || '', quantity: item.quantity, initialUnitPrice: item.initialPrice,
+        unitPrice: item.discountedPrice, totalAmount: item.discountedPrice * item.quantity,
+        pickupHours: offer?.pickupHours || '12:00 - 14:00', createdAt: 'À l’instant',
+        paymentStatus: 'Payée', orderStatus: 'Confirmée', paymentMethod: 'En ligne',
+        qrToken: `QR-${Date.now()}-${item.id}`, weightKg: (offer?.weightKg || 0.3) * item.quantity
+      };
+    });
+    setOrders(prev => [...newOrders, ...prev]);
+  };
 
-  // Chargement en temps réel du profil étudiant depuis Firestore.
-  useEffect(() => {
-    if (status === 'loading') return
-
-    if (status !== 'authenticated' || !user?.uid) {
-      setStudent(EMPTY_STUDENT)
-      return
-    }
-
-    const userRef = doc(db, 'users', user.uid)
-
-    const unsubscribe = onSnapshot(
-      userRef,
-      (snapshot) => {
-        if (!snapshot.exists()) {
-          setStudent(EMPTY_STUDENT)
-          return
-        }
-
-        const data = snapshot.data()
-        const dateCreation = data.dateCreation
-
-        let memberSince = ''
-
-        if (dateCreation instanceof Timestamp) {
-          memberSince = dateCreation.toDate().toLocaleDateString('fr-FR')
-        } else if (typeof dateCreation === 'string') {
-          memberSince = dateCreation
-        }
-
-        setStudent({
-          id: user.uid,
-          fullName: data.nom || data.name || user.name || '',
-          email: data.email || user.email || '',
-          phone: data.telephone || data.phone || '',
-          filiere: data.filiere || '',
-          etablissement: data.etablissement || '',
-          avatar: data.avatar || data.photoURL || '',
-          ecoPoints:
-            typeof data.soldeEcoPoints === 'number'
-              ? data.soldeEcoPoints
-              : 0,
-          memberSince,
-        })
-      },
-      (error) => {
-        console.error('Erreur de chargement du profil étudiant :', error)
-        showToast('Impossible de charger votre profil étudiant.', 'error')
-      }
-    )
-
-    return unsubscribe
-  }, [status, user?.uid, user?.email, user?.name])
-
-  // Chargement initial de l'historique personnel depuis Firebase.
-  useEffect(() => {
-    let cancelled = false
-
-    if (status === 'loading') return
-
-    if (status !== 'authenticated' || !user?.uid) {
-      setOrders([])
-      setActiveOrderId(null)
-      return
-    }
-
-    const loadOrders = async () => {
-      try {
-        const backendOrders = await listMyOrders(100)
-
-        if (cancelled) return
-
-        setOrders(mapBackendOrders(backendOrders))
-      } catch (error) {
-        if (!cancelled) {
-          console.error('Erreur de chargement de l’historique :', error)
-          showToast(
-            "Impossible de charger l'historique des commandes.",
-            'error'
-          )
-        }
-      }
-    }
-
-    void loadOrders()
-
-    return () => {
-      cancelled = true
-    }
-  }, [status, user?.uid])
-
-  const selectedOffer = useMemo(
-    () => offers.find((offer) => offer.id === selectedOfferId),
-    [offers, selectedOfferId]
-  )
-
-  const activeOrder = useMemo(
-    () => orders.find((order) => order.id === activeOrderId),
-    [orders, activeOrderId]
-  )
-
-  // Recherche du commerce, y compris pour une commande historique.
-  const getRestaurant = (restaurantId: string) => {
-    const existingRestaurant = restaurants.find(
-      (restaurant) => restaurant.id === restaurantId
-    )
-
-    if (existingRestaurant) return existingRestaurant
-
-    const historicalOrder = orders.find(
-      (order) => order.restaurantId === restaurantId
-    )
-
-    if (!historicalOrder) return undefined
-
-    return {
-      id: historicalOrder.restaurantId,
-      name: historicalOrder.restaurantName,
-      type: 'Commerce',
-      address: historicalOrder.restaurantAddress,
-      distanceMeters: 0,
-      rating: 0,
-      reviewsCount: 0,
-      pickupHours: historicalOrder.pickupHours,
-      phone: '',
-      coords: { x: 0, y: 0 },
-      activeOffersCount: 0,
-    }
-  }
-
-  const unreadNotificationsCount = useMemo(
-    () => notifications.filter((notification) => !notification.read).length,
-    [notifications]
-  )
-
-  const activeOrdersCount = useMemo(
-    () =>
-      orders.filter(
-        (order) =>
-          order.orderStatus.includes('Confirmée') ||
-          order.orderStatus.includes('attente')
-      ).length,
-    [orders]
-  )
-
-  const navigateTo = (
-    page: StudentPageId,
-    options: StudentNavigateOptions = {}
-  ) => {
-    if (options.offerId) {
-      setSelectedOfferId(options.offerId)
-      setDraftQuantity(options.quantity || 1)
-    }
-
-    if (options.orderId) {
-      setActiveOrderId(options.orderId)
-    }
-
-    if (options.searchProduct !== undefined) {
-      setExploreSearchProduct(options.searchProduct)
-    }
-
-    if (options.searchRestaurant !== undefined) {
-      setExploreSearchRestaurant(options.searchRestaurant)
-    }
-
-    if (options.category !== undefined) {
-      setExploreCategory(options.category)
-    }
-
-    navigate(`${STUDENT_BASE_PATH}/${page}`)
-    setMobileMenuOpen(false)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  // Création réelle d'une réservation dans Firebase.
-  const handleCreatePendingOrder = async (
-    offer: StudentOffer,
-    qty: number
-  ) => {
-    if (creatingOrderRef.current) return
-
-    const restaurant = getRestaurant(offer.restaurantId)
-
-    if (!restaurant) {
-      showToast(
-        'Impossible de retrouver le commerçant de cette offre.',
-        'error'
-      )
-      return
-    }
-
-    if (!Number.isInteger(qty) || qty < 1 || qty > offer.quantity) {
-      showToast('La quantité demandée est invalide ou indisponible.', 'error')
-      return
-    }
-
-    creatingOrderRef.current = true
-    setIsCreatingOrder(true)
-
-    try {
-      const result = await createOrder([
-        {
-          offreId: offer.id,
-          quantite: qty,
-        },
-      ])
-
-      const newId = result.commandeId
-
-      const item: StudentOrderItem = {
-        offerId: offer.id,
-        productTitle: offer.title,
-        productImage: offer.image,
-        quantity: qty,
-        initialUnitPrice: offer.initialPrice,
-        unitPrice: offer.reducedPrice,
-        pickupHours: offer.pickupHours,
-        weightKg: Number(((offer.weightKg ?? 0) * qty).toFixed(2)),
-      }
-
-      const newOrder: StudentOrder = {
-        id: newId,
-        offerId: offer.id,
-        productTitle: offer.title,
-        productImage: offer.image,
-        items: [item],
-        restaurantId: offer.restaurantId,
-        restaurantName: restaurant.name,
-        restaurantAddress: restaurant.address,
-        quantity: qty,
-        initialUnitPrice: offer.initialPrice,
-        unitPrice: offer.reducedPrice,
-        totalAmount: result.total,
-        pickupHours: offer.pickupHours,
-        createdAt: 'À l’instant',
-        paymentStatus: 'En attente',
-        orderStatus: 'En attente de paiement',
-        paymentMethod: 'En cours de sélection',
-        qrToken: null,
-        weightKg: item.weightKg,
-      }
-
-      setOrders((previous) => [newOrder, ...previous])
-      setActiveOrderId(newId)
-
-      setNotifications((previous) => [
-        {
-          id: `notif-${Date.now()}`,
-          type: 'reservation',
-          title: `Réservation créée (${newId})`,
-          message: `Vous avez réservé ${qty}x « ${offer.title} » chez ${restaurant.name}. Finalisez le paiement pour générer votre QR Code.`,
-          timestamp: 'À l’instant',
-          read: false,
-          orderId: newId,
-        },
-        ...previous,
-      ])
-
-      showToast('Votre réservation a bien été créée.', 'success')
-      navigateTo('order-summary', { orderId: newId })
-    } catch (error) {
-      console.error('Erreur lors de la création de la réservation :', error)
-      showToast(errorMessage(error), 'error')
-    } finally {
-      creatingOrderRef.current = false
-      setIsCreatingOrder(false)
-    }
-  }
+  const handleCreatePendingOrder = (offer: Offer, qty: number) => {
+    const rest = getRestaurant(offer.restaurantId);
+    const newId = localId('CMD');
+    const newOrder = {
+      id: newId, offerId: offer.id, productTitle: offer.title, productImage: offer.image,
+      restaurantId: offer.restaurantId, restaurantName: rest?.name ?? '', restaurantAddress: rest?.address ?? '',
+      quantity: qty, initialUnitPrice: offer.initialPrice, unitPrice: offer.reducedPrice,
+      totalAmount: Number((offer.reducedPrice * qty).toFixed(2)), pickupHours: offer.pickupHours,
+      createdAt: 'À l’instant', paymentStatus: 'En attente', orderStatus: 'En attente de paiement',
+      paymentMethod: 'En cours de sélection', qrToken: null, weightKg: Number(((offer.weightKg ?? 0) * qty).toFixed(2))
+    };
+    setOrders((prev) => [newOrder, ...prev]);
+    setActiveOrderId(newId);
+    navigateTo('order-summary', { orderId: newId });
+  };
 
   return {
-    currentPage,
-    isAuthPage,
-    isKnownPage,
-    mobileMenuOpen,
-    setMobileMenuOpen,
-    student,
-    setStudent,
-    restaurants,
-    offers,
-    orders,
-    notifications,
-    setNotifications,
-    draftQuantity,
-    setDraftQuantity,
-    exploreSearchProduct,
-    exploreSearchRestaurant,
-    exploreCategory,
-    toast,
-    showToast,
-    selectedOffer,
-    activeOrder,
-    getRestaurant,
-    unreadNotificationsCount,
-    activeOrdersCount,
-    navigateTo,
-    handleCreatePendingOrder,
-    isCreatingOrder,
-    refreshOrders,
-  }
+    currentPage, isAuthPage, isKnownPage, mobileMenuOpen, setMobileMenuOpen,
+    student, setStudent: setStudentState, restaurants, offers, orders, notifications, setNotifications,
+    draftQuantity, setDraftQuantity, exploreSearchProduct, exploreSearchRestaurant, exploreCategory,
+    toast, showToast, selectedOffer, activeOrder, getRestaurant,
+    unreadNotificationsCount, activeOrdersCount, navigateTo, handleCreatePendingOrder, handleCartCheckout
+  };
 }
-
-export type StudentWorkspace = ReturnType<typeof useStudentWorkspace>
+export type StudentWorkspace = ReturnType<typeof useStudentWorkspace>;
